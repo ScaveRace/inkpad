@@ -3,5 +3,6 @@ Type=Application
 Name=Inkpad
 Comment=Local Markdown notes with diagrams and runnable code
 Exec=inkpad
+Icon=inkpad
 Terminal=false
 Categories=Office;Utility;TextEditor;

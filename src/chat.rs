@@ -73,7 +73,9 @@ table teams 360 40
 - `table <name> <x> <y>`, then one indented line per column: `<name> <type> [pk] [unique] [null] [fk=table.column]`.
 - Put tables about 320 px apart side by side, and start a new row about 260 px lower.
 
-Other fenced blocks with language c, rust, python, bash or js get a Run button in Inkpad."#;
+Other fenced blocks with language c, rust, python, bash or js get a Run button in Inkpad.
+
+Link to another note with [[Note title]] (or [[Folder/Note title]]). The user opens links with Ctrl+click."#;
 
 // ---------------------------------------------------------------------------
 // Context for the model

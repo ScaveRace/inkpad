@@ -330,7 +330,7 @@ fn base_format(kind: Kind, p: &Palette) -> TextFormat {
     }
 }
 
-/// Inline styles: **bold**, *italic*, _italic_, ~~strike~~, `code`, [link](url)
+/// Inline styles: **bold**, *italic*, _italic_, ~~strike~~, `code`, [link](url), [[note link]]
 fn inline(b: &mut Builder, from: usize, to: usize, base: &TextFormat, p: &Palette, kind: Kind) {
     let s = b.src;
     let mut i = from;
@@ -387,6 +387,25 @@ fn inline(b: &mut Builder, from: usize, to: usize, base: &TextFormat, p: &Palett
                         }
                         matched = Some((1, i + 1 + k, 1, f));
                     }
+                }
+            }
+        } else if rest.starts_with("[[") {
+            // note link: [[Title]] or [[Title|shown text]]
+            if let Some(k) = rest[2..].find("]]") {
+                let inner = &rest[2..2 + k];
+                if !inner.trim().is_empty() && !inner.contains('[') {
+                    b.push(plain_start, i, base.clone());
+                    b.push(i, i + 2, marker(base));
+                    let mut f = base.clone();
+                    f.underline = Stroke::new(1.0, p.muted);
+                    if !heading {
+                        f.font_id.family = family("semibold");
+                    }
+                    b.push(i + 2, i + 2 + k, f);
+                    b.push(i + 2 + k, i + 4 + k, marker(base));
+                    i += 4 + k;
+                    plain_start = i;
+                    continue;
                 }
             }
         } else if rest.starts_with('[') {

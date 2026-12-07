@@ -29,6 +29,10 @@ Inkpad is a local desktop notes app for Linux and macOS, written in Rust with eg
 - The model gets the note, the selection, the list of fenced blocks and what is selected in a diagram. It answers with tags (`<replace_selection>`, `<replace_block n="2">`, `<append>`, `<replace_note>`, `<new_note title="..">`), which works with small models that have no tool calling. Changes go straight into the note and every answer has an Undo.
 - Network blocks the AI wrote are tidied: overlapping devices are spread out.
 
+**Links and export**
+- `[[Note title]]` links with Ctrl+click, backlinks under the title, and link updates on rename (`src/links.rs`)
+- PDF, print, Word and PNG export (`src/export/`): the note is parsed into blocks, laid out into pages of drawing operations, then written as PDF (own small writer, fonts embedded) or drawn with tiny-skia. Word gets the blocks directly. Diagrams are drawn by `export/diagram.rs`, a print version of the editors.
+
 **Keyboard**
 - Command palette (Ctrl+P) lists every action and every note. F1 lists all shortcuts.
 
@@ -82,14 +86,17 @@ Alternatives kept in mind:
 | `src/config.rs` | per-computer settings and session |
 | `src/update.rs` | GitHub release check |
 | `src/ai.rs` | OpenAI style chat client for local servers, streaming on a thread |
+| `src/links.rs` | note links: parse, resolve, rename |
+| `src/export/` | PDF, Word and PNG export |
 | `src/chat.rs` | AI panel, system prompt, note context, parsing and applying the model's changes |
 | `src/theme.rs` | colours, fonts, drawn icons, custom widgets |
 
 ## Ideas for later
 
-- App icon, and a proper `.dmg` for macOS
+- A proper `.dmg` for macOS
+- Test the Windows installer, the AppImage and the rpm on real machines
 - Signed and notarised macOS builds (needs an Apple Developer account)
-- Export a note to PDF or HTML
+- Export to HTML
 - Images in notes (paste or drag in)
 - More diagram kinds (flowcharts, sequence diagrams)
 - Optional end-to-end encryption of the notes folder before it goes to Google Drive

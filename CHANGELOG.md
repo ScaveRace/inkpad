@@ -2,6 +2,14 @@
 
 New versions go at the top. Each release on GitHub also has generated notes with the full list of commits.
 
+## 0.1.2 (2026-12-08)
+
+- Links between notes: `[[Note title]]`, Ctrl+click or Alt+Enter opens them, "Linked from" shows backlinks, renaming a note updates links, Ctrl+Shift+K inserts one
+- Export to PDF (selectable text, vector diagrams), print through your PDF viewer, export to Word (.docx)
+- Copy a note or a diagram to the clipboard as a PNG image
+- App icon
+- New downloads, not tested yet: Windows installer and portable .exe, AppImage, Fedora rpm
+
 ## 0.1.1 (2026-12-07)
 
 - AI assistant panel (Ctrl+L) that works with a local model through llama.cpp, LM Studio or Ollama. It can write and change the note, the selection, diagrams and code blocks, and create notes. Undo puts the note back.

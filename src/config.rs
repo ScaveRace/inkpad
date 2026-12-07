@@ -52,6 +52,16 @@ pub fn check_updates() -> bool {
     get("check_updates").map(|v| v != "false").unwrap_or(true)
 }
 
+/// Where exported PDF and Word files go: the chosen folder, else Downloads, else home.
+pub fn export_dir() -> PathBuf {
+    get("export_dir")
+        .filter(|s| !s.is_empty())
+        .map(|s| expand(&s))
+        .or_else(dirs::download_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 /// Turns "~/Notes" into a full path.
 pub fn expand(input: &str) -> PathBuf {
     let s = input.trim();

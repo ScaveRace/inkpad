@@ -36,12 +36,29 @@ jobs:
         run: |
           dir="inkpad-${GITHUB_REF_NAME}-linux-x86_64"
           mkdir "$dir" out
-          cp target/release/inkpad README.md LICENSE packaging/inkpad.desktop "$dir"/
+          cp target/release/inkpad README.md LICENSE packaging/inkpad.desktop packaging/inkpad.png "$dir"/
           tar czf "out/$dir.tar.gz" "$dir"
       - name: Debian package
         run: |
           cargo install cargo-deb --locked
           cargo deb --no-build -o out/
+      # AppImage and rpm are built but not tested yet. If one fails, the rest still ships.
+      - name: AppImage (not tested yet)
+        continue-on-error: true
+        run: |
+          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -O appimagetool
+          chmod +x appimagetool
+          mkdir -p AppDir/usr/bin
+          cp target/release/inkpad AppDir/usr/bin/
+          cp packaging/inkpad.desktop packaging/inkpad.png AppDir/
+          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/bin/inkpad" "$@"\n' > AppDir/AppRun
+          chmod +x AppDir/AppRun
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir "out/inkpad-${GITHUB_REF_NAME}-linux-x86_64.AppImage"
+      - name: Fedora rpm (not tested yet)
+        continue-on-error: true
+        run: |
+          cargo install cargo-generate-rpm --locked
+          cargo generate-rpm -o out/
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x86_64
@@ -72,6 +89,32 @@ jobs:
           done
       # Attach straight to the release, so a slow macOS runner never holds up
       # the Linux files. If this job is cancelled, re-run it later and the zips are added.
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+
+  # Windows: a portable .exe and an installer. Not tested on a real Windows machine yet.
+  windows:
+    needs: check-version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: Portable exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item target\release\inkpad.exe "out\inkpad-$env:GITHUB_REF_NAME-windows-x86_64.exe"
+      - name: Installer (Inno Setup)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $v = "$env:GITHUB_REF_NAME".TrimStart('v')
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$v" "/Finkpad-$env:GITHUB_REF_NAME-windows-x86_64-setup" packaging\windows\inkpad.iss
       - uses: softprops/action-gh-release@v2
         with:
           files: out/*
@@ -109,11 +152,30 @@ jobs:
     needs: [linux, arch-package]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v v="## $ver" 'index($0, v) == 1 { f = 1; next } /^## / { f = 0 } f' CHANGELOG.md > notes.md
+          cat >> notes.md <<'EOF'
+
+          ### Which file do I need?
+
+          - CachyOS / Arch: `inkpad-bin-*.pkg.tar.zst`, install with `sudo pacman -U <file or link>`
+          - Ubuntu / Debian: `inkpad_*_amd64.deb`, install with `sudo apt install ./<file>`
+          - Other Linux: `*-linux-x86_64.tar.gz`, or the `.AppImage`
+          - Fedora / openSUSE: `inkpad-*.x86_64.rpm`
+          - macOS: `*-macos-apple-silicon.zip` (M1 and newer) or `*-macos-intel.zip`. First start: right-click the app and choose Open.
+          - Windows: `*-windows-x86_64-setup.exe` (installer) or `*-windows-x86_64.exe` (no install)
+
+          **Not tested yet:** the Windows files, the AppImage and the rpm. They are built automatically but have not been tried on a real machine. The macOS and Windows files show up a little later than the Linux ones.
+          EOF
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          body_path: notes.md
           generate_release_notes: true

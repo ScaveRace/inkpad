@@ -6,10 +6,13 @@ version = "0.1.1"
 edition = "2024"
 
 [dependencies]
+ab_glyph = "0.2"
 dirs = "7.0.0"
 eframe = "0.37.0"
 egui = "0.37"
+flate2 = "1"
 serde_json = "1.0.157"
+tiny-skia = "0.11"
 ureq = "3.6.0"
 
 [profile.release]
@@ -28,5 +31,23 @@ depends = "$auto, libxkbcommon0, libgl1, libwayland-client0, libx11-6, libxcurso
 assets = [
   ["target/release/inkpad", "usr/bin/", "755"],
   ["packaging/inkpad.desktop", "usr/share/applications/", "644"],
+  ["packaging/inkpad.png", "usr/share/icons/hicolor/256x256/apps/inkpad.png", "644"],
   ["README.md", "usr/share/doc/inkpad/README.md", "644"],
 ]
+
+# Used by `cargo generate-rpm` in the release workflow (Fedora, openSUSE). Not tested yet.
+[package.metadata.generate-rpm]
+assets = [
+  { source = "target/release/inkpad", dest = "/usr/bin/inkpad", mode = "755" },
+  { source = "packaging/inkpad.desktop", dest = "/usr/share/applications/inkpad.desktop", mode = "644" },
+  { source = "packaging/inkpad.png", dest = "/usr/share/icons/hicolor/256x256/apps/inkpad.png", mode = "644" },
+  { source = "LICENSE", dest = "/usr/share/licenses/inkpad/LICENSE", mode = "644", doc = true },
+]
+auto-req = "no"
+
+[package.metadata.generate-rpm.requires]
+libxkbcommon = "*"
+libglvnd-glx = "*"
+libwayland-client = "*"
+libX11 = "*"
+libXcursor = "*"

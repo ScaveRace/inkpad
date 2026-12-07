@@ -56,17 +56,27 @@ pub fn italic() -> FontFamily {
     FontFamily::Name("italic".into())
 }
 
+/// The bundled fonts, also used by the PDF, Word and PNG export.
+pub mod font_data {
+    pub const INTER: &[u8] = include_bytes!("../assets/Inter-Regular.ttf");
+    pub const INTER_BOLD: &[u8] = include_bytes!("../assets/Inter-Bold.ttf");
+    pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/Inter-SemiBold.ttf");
+    pub const INTER_ITALIC: &[u8] = include_bytes!("../assets/Inter-Italic.ttf");
+    pub const MONO: &[u8] = include_bytes!("../assets/JetBrainsMono-Regular.ttf");
+    pub const MONO_BOLD: &[u8] = include_bytes!("../assets/JetBrainsMono-Bold.ttf");
+}
+
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
         fonts.font_data.insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
     };
-    add(&mut fonts, "inter", include_bytes!("../assets/Inter-Regular.ttf"));
-    add(&mut fonts, "inter-bold", include_bytes!("../assets/Inter-Bold.ttf"));
-    add(&mut fonts, "inter-semibold", include_bytes!("../assets/Inter-SemiBold.ttf"));
-    add(&mut fonts, "inter-italic", include_bytes!("../assets/Inter-Italic.ttf"));
-    add(&mut fonts, "jbm", include_bytes!("../assets/JetBrainsMono-Regular.ttf"));
-    add(&mut fonts, "jbm-bold", include_bytes!("../assets/JetBrainsMono-Bold.ttf"));
+    add(&mut fonts, "inter", font_data::INTER);
+    add(&mut fonts, "inter-bold", font_data::INTER_BOLD);
+    add(&mut fonts, "inter-semibold", font_data::INTER_SEMIBOLD);
+    add(&mut fonts, "inter-italic", font_data::INTER_ITALIC);
+    add(&mut fonts, "jbm", font_data::MONO);
+    add(&mut fonts, "jbm-bold", font_data::MONO_BOLD);
 
     let fallback: Vec<String> = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let mono_fallback: Vec<String> = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();

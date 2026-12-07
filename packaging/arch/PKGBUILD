@@ -19,5 +19,6 @@ package() {
   cd "inkpad-v${pkgver}-linux-x86_64"
   install -Dm755 inkpad "${pkgdir}/usr/bin/inkpad"
   install -Dm644 inkpad.desktop "${pkgdir}/usr/share/applications/inkpad.desktop"
+  install -Dm644 inkpad.png "${pkgdir}/usr/share/icons/hicolor/256x256/apps/inkpad.png"
   install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

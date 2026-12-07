@@ -94,6 +94,11 @@ impl Diagram {
         Some(body)
     }
 
+    /// The block text the diagram was last parsed from or written to.
+    pub fn body(&self) -> &str {
+        &self.parsed
+    }
+
     /// What is selected in this diagram's editor, in words, if anything.
     pub fn selection(&self) -> Option<String> {
         match &self.model {

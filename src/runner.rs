@@ -234,6 +234,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "needs cc, bash and python3")]
     fn c_with_input() {
         let code = "#include <stdio.h>\n#include <string.h>\nint main(void){char t[100];fgets(t,sizeof t,stdin);t[strcspn(t,\"\\n\")]=0;printf(\"[%s]\\n\",t);return 0;}";
         let (out, sum) = run_sync(Lang::C, code, "hello\n");
@@ -242,6 +243,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "needs cc, bash and python3")]
     fn compile_error() {
         let (out, sum) = run_sync(Lang::C, "int main(void){ return 0 }", "");
         assert!(sum.contains("compile failed"), "{sum}");
@@ -249,6 +251,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "needs cc, bash and python3")]
     fn python_and_bash() {
         let (out, _) = run_sync(Lang::Python, "print(6*7)", "");
         assert!(out.contains("42"));

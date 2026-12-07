@@ -4,6 +4,8 @@ mod ai;
 mod chat;
 mod config;
 mod diagram;
+mod export;
+mod links;
 mod markdown;
 mod runner;
 mod store;
@@ -33,7 +35,9 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Inkpad")
             .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([720.0, 480.0]),
+            .with_min_inner_size([720.0, 480.0])
+            .with_app_id("inkpad")
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../packaging/inkpad.png")).unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native(
@@ -73,7 +77,8 @@ enum Dialog {
     ConfirmClose { idx: usize },
     Shortcuts,
     Settings { path: String, err: String },
-    Palette { query: String, sel: usize },
+    /// `link`: pick a note to insert a [[link]] to, instead of running a command
+    Palette { query: String, sel: usize, link: bool },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -112,6 +117,15 @@ enum Cmd {
     CheckUpdates,
     Format(Edit),
     Open(String, String),
+    FollowLink,
+    InsertLink,
+    InsertText(String),
+    ExportPdf,
+    Print,
+    ExportWord,
+    CopyNoteImage,
+    CopyDiagramImage,
+    OpenExportFolder,
 }
 
 /// (command, name in the palette, shortcut shown next to it)
@@ -136,11 +150,19 @@ fn commands() -> Vec<(Cmd, &'static str, &'static str)> {
         (Cmd::ToggleTheme, "Toggle light and dark", "Ctrl+Shift+D"),
         (Cmd::Shortcuts, "Show shortcuts", "F1"),
         (Cmd::CheckUpdates, "Check for updates", ""),
+        (Cmd::ExportPdf, "Export as PDF", "Ctrl+Shift+E"),
+        (Cmd::Print, "Print (opens the PDF in your viewer)", ""),
+        (Cmd::ExportWord, "Export as Word (.docx)", ""),
+        (Cmd::CopyNoteImage, "Copy note as image (PNG)", "Ctrl+Shift+I"),
+        (Cmd::CopyDiagramImage, "Copy diagram at cursor as image (PNG)", ""),
+        (Cmd::OpenExportFolder, "Open export folder", ""),
         (Cmd::Format(Edit::Wrap("**")), "Bold", "Ctrl+B"),
         (Cmd::Format(Edit::Wrap("*")), "Italic", "Ctrl+I"),
         (Cmd::Format(Edit::Wrap("~~")), "Strikethrough", ""),
         (Cmd::Format(Edit::Wrap("`")), "Inline code", "Ctrl+E"),
         (Cmd::Format(Edit::Link), "Link", "Ctrl+K"),
+        (Cmd::InsertLink, "Link to another note", "Ctrl+Shift+K"),
+        (Cmd::FollowLink, "Open the note link at the cursor", "Alt+Enter"),
         (Cmd::Format(Edit::Heading(1)), "Heading 1", "Ctrl+1"),
         (Cmd::Format(Edit::Heading(2)), "Heading 2", "Ctrl+2"),
         (Cmd::Format(Edit::Heading(3)), "Heading 3", "Ctrl+3"),
@@ -169,6 +191,7 @@ enum BoxAct {
     PopOut,
     BringBack,
     CopySql,
+    CopyImage,
 }
 
 struct App {
@@ -205,6 +228,14 @@ struct App {
     chat_has_focus: bool,
     /// Editor whose cursor must be forgotten (its text was replaced)
     reset_cursor_key: Option<String>,
+    follow_link: bool,
+    insert_text: Option<String>,
+    /// bumped whenever notes on disk may have changed (for backlinks)
+    notes_gen: u64,
+    /// (tab key, notes_gen) -> notes linking to it
+    backlinks: Option<((String, u64), Vec<(String, String)>)>,
+    /// an export to run (needs the egui context, so it runs in ui())
+    pending_export: Option<Cmd>,
 }
 
 impl App {
@@ -241,6 +272,11 @@ impl App {
             focus_search: false,
             chat_has_focus: false,
             reset_cursor_key: None,
+            follow_link: false,
+            insert_text: None,
+            notes_gen: 0,
+            backlinks: None,
+            pending_export: None,
         };
         app.refresh();
         app.restore_session();
@@ -339,6 +375,7 @@ impl App {
     }
 
     fn refresh(&mut self) {
+        self.notes_gen += 1;
         self.folders = self.store.scan();
         if !self.query.trim().is_empty() {
             self.hits = self.store.search(&self.query);
@@ -374,6 +411,7 @@ impl App {
         match self.store.write(&folder, &title, &text) {
             Ok(()) => {
                 self.tabs[idx].saved = text;
+                self.notes_gen += 1;
                 self.say("Saved", now);
             }
             Err(e) => self.say(format!("Save failed: {e}"), now),
@@ -481,6 +519,9 @@ impl App {
             (Key::O, Cmd::ToggleOutput),
             (Key::D, Cmd::ToggleTheme),
             (Key::C, Cmd::Format(Edit::CodeBlock)),
+            (Key::K, Cmd::InsertLink),
+            (Key::E, Cmd::ExportPdf),
+            (Key::I, Cmd::CopyNoteImage),
         ];
         for (k, c) in shifted {
             if act(cmd_shift(k)) {
@@ -540,6 +581,9 @@ impl App {
                 self.focus_editor = true;
             }
         }
+        if act(KeyboardShortcut::new(Modifiers::ALT, Key::Enter)) {
+            self.run_cmd(Cmd::FollowLink, now);
+        }
         if act(KeyboardShortcut::new(Modifiers::NONE, Key::F2)) {
             self.run_cmd(Cmd::Rename, now);
         }
@@ -549,7 +593,7 @@ impl App {
     }
 
     fn open_palette(&mut self) {
-        self.dialog = Dialog::Palette { query: String::new(), sel: 0 };
+        self.dialog = Dialog::Palette { query: String::new(), sel: 0, link: false };
     }
 
     fn run_cmd(&mut self, c: Cmd, now: f64) {
@@ -637,6 +681,90 @@ impl App {
             }
             Cmd::Format(e) => self.pending = Some(e),
             Cmd::Open(folder, title) => self.open(&folder, &title, now),
+            Cmd::FollowLink => self.follow_link = true,
+            Cmd::InsertLink => {
+                if self.active.is_some() {
+                    self.dialog = Dialog::Palette { query: String::new(), sel: 0, link: true };
+                }
+            }
+            Cmd::InsertText(t) => self.insert_text = Some(t),
+            Cmd::ExportPdf | Cmd::Print | Cmd::ExportWord | Cmd::CopyNoteImage | Cmd::CopyDiagramImage => self.pending_export = Some(c),
+            Cmd::OpenExportFolder => {
+                let dir = config::export_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                open_in_file_manager(&dir);
+            }
+        }
+    }
+
+    // ---------- export
+
+    fn export(&mut self, ctx: &egui::Context, c: Cmd, now: f64) {
+        use export::layout::{layout, Opts, Page};
+        let Some(a) = self.active else {
+            self.say("Open a note first", now);
+            return;
+        };
+        let (title, text) = (self.tabs[a].title.clone(), self.tabs[a].text.clone());
+        let blocks = export::parse(&text);
+        let save = |app: &mut App, ext: &str, bytes: Vec<u8>| {
+            let dir = config::export_dir();
+            let result = std::fs::create_dir_all(&dir).and_then(|_| {
+                let path = export::free_path(&dir, &export::file_name(&title, ext));
+                std::fs::write(&path, bytes).map(|_| path)
+            });
+            match result {
+                Ok(path) => {
+                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    app.say(format!("Saved {name} in {}", short_path(&dir.display().to_string())), now);
+                }
+                Err(e) => app.say(format!("Export failed: {e}"), now),
+            }
+        };
+        match c {
+            Cmd::ExportPdf => {
+                let pdf = export::pdf::write(&layout(&blocks, Opts::a4()), &title);
+                save(self, "pdf", pdf);
+            }
+            Cmd::ExportWord => {
+                let docx = export::docx::write(&blocks, &title);
+                save(self, "docx", docx);
+            }
+            Cmd::Print => {
+                let pdf = export::pdf::write(&layout(&blocks, Opts::a4()), &title);
+                let dir = std::env::temp_dir().join("inkpad-print");
+                let path = dir.join(export::file_name(&title, "pdf"));
+                match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, pdf)) {
+                    Ok(()) => {
+                        open_external(&path.display().to_string());
+                        self.say("Opened in your PDF viewer. Print from there.", now);
+                    }
+                    Err(e) => self.say(format!("Print failed: {e}"), now),
+                }
+            }
+            Cmd::CopyNoteImage => {
+                let pages = layout(&blocks, Opts::image());
+                match copy_image(ctx, &pages[0]) {
+                    Ok(()) => self.say("Note copied as image", now),
+                    Err(e) => self.say(e, now),
+                }
+            }
+            Cmd::CopyDiagramImage => {
+                let c = self.editor_selection(ctx, a).start;
+                let diagrams = markdown::diagram_blocks(&text);
+                let at = diagrams.iter().find(|b| c >= byte_at(&text, b.open_chars.start) && c <= b.body.end + 4).or(diagrams.first());
+                match at {
+                    Some(b) => {
+                        let (ops, w, h) = export::diagram::render(b.kind, &text[b.body.clone()]);
+                        match copy_image(ctx, &Page { w, h, ops }) {
+                            Ok(()) => self.say("Diagram copied as image", now),
+                            Err(e) => self.say(e, now),
+                        }
+                    }
+                    None => self.say("This note has no diagram", now),
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1028,6 +1156,21 @@ impl App {
                     }
                 }
             });
+            ui.menu_button("Export", |ui| {
+                for (c, label) in [
+                    (Cmd::ExportPdf, "PDF  (Ctrl+Shift+E)"),
+                    (Cmd::Print, "Print…"),
+                    (Cmd::ExportWord, "Word (.docx)"),
+                    (Cmd::CopyNoteImage, "Copy note as image  (Ctrl+Shift+I)"),
+                    (Cmd::CopyDiagramImage, "Copy diagram as image"),
+                    (Cmd::OpenExportFolder, "Open export folder"),
+                ] {
+                    if ui.button(label).clicked() {
+                        self.run_cmd(c, now);
+                        ui.close();
+                    }
+                }
+            });
             theme::separator(ui, &t);
             if tool(ui, RichText::new("AI").family(theme::semibold()), "AI assistant (Ctrl+L)") {
                 if self.chat.open {
@@ -1064,6 +1207,20 @@ impl App {
             self.tabs[a].last_edit = now;
             self.focus_editor = true;
         }
+        if let Some(ins) = self.insert_text.take() {
+            insert_at_cursor(ui.ctx(), edit_id, &mut self.tabs[a].text, &ins);
+            self.tabs[a].last_edit = now;
+            self.focus_editor = true;
+        }
+        let back_key = (self.tabs[a].key(), self.notes_gen);
+        if self.backlinks.as_ref().map(|b| &b.0) != Some(&back_key) {
+            let list = self.backlinks_for(&self.tabs[a].folder.clone(), &self.tabs[a].title.clone());
+            self.backlinks = Some((back_key, list));
+        }
+        let backlinks = self.backlinks.as_ref().map(|b| b.1.clone()).unwrap_or_default();
+        let mut open_link: Option<String> = None;
+        let mut open_note: Option<(String, String)> = None;
+        let follow_link = std::mem::take(&mut self.follow_link);
         let palette = self.palette();
         let dark = self.dark;
         let tab_key = self.tabs[a].key();
@@ -1111,7 +1268,19 @@ impl App {
                 ui.vertical(|ui| {
                     ui.set_width(col.min(avail - 2.0 * pad));
                     let crumb = if tab.folder.is_empty() { "Inbox".to_string() } else { tab.folder.clone() };
-                    ui.label(RichText::new(format!("{crumb}  /  {}", tab.title)).size(12.5).color(t.muted));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("{crumb}  /  {}", tab.title)).size(12.5).color(t.muted));
+                        if !backlinks.is_empty() {
+                            ui.add_space(14.0);
+                            ui.label(RichText::new("Linked from").size(12.5).color(t.faint));
+                            for (f, n) in &backlinks {
+                                let r = ui.add(egui::Label::new(RichText::new(n).size(12.5).color(t.muted).underline()).sense(Sense::click()));
+                                if r.on_hover_text(if f.is_empty() { "Inbox".to_string() } else { f.clone() }).clicked() {
+                                    open_note = Some((f.clone(), n.clone()));
+                                }
+                            }
+                        }
+                    });
                     ui.add_space(10.0);
                     let bg_idx = ui.painter().add(egui::Shape::Noop);
                     let out = egui::TextEdit::multiline(&mut tab.text)
@@ -1172,6 +1341,18 @@ impl App {
                             tab.last_edit = now;
                         }
                     }
+                    // Ctrl+click (⌘+click) or Alt+Enter on a [[note link]] opens it
+                    let clicked_link = out.response.clicked() && ui.input(|i| i.modifiers.command);
+                    if clicked_link || follow_link {
+                        if let Some(r) = out.cursor_range {
+                            let b = byte_at(&tab.text, r.primary.index.0);
+                            match links::link_at(&tab.text, b) {
+                                Some(l) => open_link = Some(l.target),
+                                None if follow_link => *status = ("Put the cursor on a [[note link]] first".into(), now),
+                                None => {}
+                            }
+                        }
+                    }
                     if *run_at_cursor {
                         *run_at_cursor = false;
                         if let Some(r) = out.cursor_range {
@@ -1192,6 +1373,85 @@ impl App {
         if let Some(n) = self.run_block.take() {
             self.start_run(a, n, now);
         }
+        if let Some(target) = open_link {
+            self.open_link(&target, now);
+        }
+        if let Some((f, n)) = open_note {
+            self.open(&f, &n, now);
+        }
+    }
+
+    /// Opens the note a [[link]] points to, creating it when it doesn't exist.
+    fn open_link(&mut self, target: &str, now: f64) {
+        let current = self.active.map(|a| self.tabs[a].folder.clone()).unwrap_or_default();
+        if let Some((f, n)) = links::resolve(target, &current, &self.folders) {
+            self.open(&f, &n, now);
+            return;
+        }
+        let (f, n) = links::new_target(target, &current, &self.folders);
+        match self.store.create_note(&f, &n) {
+            Ok(()) => {
+                self.refresh();
+                self.open(&f, &n, now);
+                self.say(format!("Created “{n}”"), now);
+            }
+            Err(e) => self.say(format!("Can't create “{n}”: {e}"), now),
+        }
+    }
+
+    /// Text of a note: the open tab's text if it is open, else from disk.
+    fn note_text(&self, folder: &str, title: &str) -> Option<String> {
+        match self.tabs.iter().find(|t| t.folder == folder && t.title == title) {
+            Some(t) => Some(t.text.clone()),
+            None => self.store.read(folder, title).ok(),
+        }
+    }
+
+    /// Notes that contain a [[link]] to folder/title.
+    fn backlinks_for(&self, folder: &str, title: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for f in &self.folders {
+            for n in &f.notes {
+                if f.name == folder && n == title {
+                    continue;
+                }
+                let Some(text) = self.note_text(&f.name, n) else { continue };
+                if !text.contains("[[") {
+                    continue;
+                }
+                if links::links(&text).iter().any(|l| links::points_to(l, &f.name, folder, title, &self.folders)) {
+                    out.push((f.name.clone(), n.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// After folder/old was renamed to new: rewrite every link to it.
+    /// `before` is the folder list from before the rename. Returns how many notes changed.
+    fn update_links_after_rename(&mut self, folder: &str, old: &str, new: &str, before: &[Folder], now: f64) -> usize {
+        let mut changed = 0;
+        for f in before {
+            for n in &f.notes {
+                // the renamed note itself now lives under its new title
+                let title = if f.name == folder && n == old { new } else { n.as_str() };
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.folder == f.name && t.title == title) {
+                    if let Some(t) = links::rename_links(&tab.text, &f.name, folder, old, new, before) {
+                        tab.text = t;
+                        tab.last_edit = now;
+                        changed += 1;
+                    }
+                    continue;
+                }
+                let Ok(text) = self.store.read(&f.name, title) else { continue };
+                if let Some(t) = links::rename_links(&text, &f.name, folder, old, new, before) {
+                    if self.store.write(&f.name, title, &t).is_ok() {
+                        changed += 1;
+                    }
+                }
+            }
+        }
+        changed
     }
 
     fn start_run(&mut self, tab: usize, block: usize, now: f64) {
@@ -1273,7 +1533,17 @@ impl App {
         let mut close = false;
         let mut action: Option<Box<dyn FnOnce(&mut App)>> = None;
         let folders: Vec<String> = self.folders.iter().map(|f| f.name.clone()).collect();
-        let palette_items: Vec<(Cmd, String, &'static str)> = if matches!(self.dialog, Dialog::Palette { .. }) {
+        let palette_items: Vec<(Cmd, String, &'static str)> = if let Dialog::Palette { link: true, .. } = self.dialog {
+            let mut v = Vec::new();
+            for f in &self.folders {
+                let place = if f.name.is_empty() { "Inbox" } else { &f.name };
+                for n in &f.notes {
+                    let text = format!("[[{}]]", links::link_text(&f.name, n, &self.folders));
+                    v.push((Cmd::InsertText(text), format!("{n}  ({place})"), ""));
+                }
+            }
+            v
+        } else if matches!(self.dialog, Dialog::Palette { .. }) {
             let mut v: Vec<(Cmd, String, &'static str)> = commands().into_iter().map(|(c, l, k)| (c, l.to_string(), k)).collect();
             for f in &self.folders {
                 let place = if f.name.is_empty() { "Inbox" } else { &f.name };
@@ -1378,10 +1648,15 @@ impl App {
                             if let Some(i) = app.tabs.iter().position(|x| x.folder == f && x.title == o) {
                                 app.save(i, now);
                             }
+                            let before = app.folders.clone();
                             match app.store.rename_note(&f, &o, &n) {
                                 Ok(()) => {
                                     for tab in app.tabs.iter_mut().filter(|x| x.folder == f && x.title == o) {
                                         tab.title = n.clone();
+                                    }
+                                    let updated = app.update_links_after_rename(&f, &o, &n, &before, now);
+                                    if updated > 0 {
+                                        app.say(format!("Renamed, links updated in {updated} notes"), now);
                                     }
                                     app.refresh();
                                     app.dialog = Dialog::None;
@@ -1517,6 +1792,14 @@ impl App {
                         ui.label(RichText::new(msg).size(12.5).color(t.muted));
                     });
                     ui.add_space(18.0);
+                    theme::dialog_title(ui, "Export folder", &t);
+                    ui.label(RichText::new("PDF and Word exports are saved here.").size(12.5).color(t.muted));
+                    let mut dir = config::get("export_dir").unwrap_or_default();
+                    let hint = config::export_dir().display().to_string();
+                    if ui.add(egui::TextEdit::singleline(&mut dir).hint_text(hint).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace).margin(egui::Margin::symmetric(10, 8))).changed() {
+                        let _ = config::set("export_dir", dir.trim());
+                    }
+                    ui.add_space(18.0);
                     theme::dialog_title(ui, "AI assistant", &t);
                     ui.label(RichText::new("Address of a local AI server with the OpenAI chat API, for example llama.cpp's llama-server or LM Studio. Nothing leaves your computer unless you enter a remote address.").size(12.5).color(t.muted));
                     ui.add_space(6.0);
@@ -1576,7 +1859,8 @@ impl App {
                 });
                 close |= esc;
             }
-            Dialog::Palette { query, sel } => {
+            Dialog::Palette { query, sel, link } => {
+                let hint = if *link { "Note to link to. Up and Down to pick, Enter to insert." } else { "Type a command or a note title. Up and Down to pick, Enter to run." };
                 let esc = modal("palette", ctx, &mut |ui| {
                     ui.set_width(540.0);
                     let shown: Vec<usize> = palette_items.iter().enumerate().filter(|(_, it)| palette_match(&it.1, query)).map(|(i, _)| i).collect();
@@ -1591,7 +1875,7 @@ impl App {
                     }
                     let r = ui.add(
                         egui::TextEdit::singleline(query)
-                            .hint_text("Type a command or a note title. Up and Down to pick, Enter to run.")
+                            .hint_text(hint)
                             .desired_width(f32::INFINITY)
                             .margin(egui::Margin::symmetric(10, 8)),
                     );
@@ -1684,6 +1968,9 @@ impl eframe::App for App {
             self.shortcuts(&ctx, now);
         }
         self.chat_poll(&ctx, now);
+        if let Some(c) = self.pending_export.take() {
+            self.export(&ctx, c, now);
+        }
 
         self.sync_diagrams();
 
@@ -1840,6 +2127,13 @@ fn diagram_act(act: BoxAct, d: &mut Diagram, ctx: &egui::Context, status: &mut (
                 *status = ("SQL copied".into(), now);
             }
         }
+        BoxAct::CopyImage => {
+            let (ops, w, h) = export::diagram::render(d.kind, d.body());
+            *status = match copy_image(ctx, &export::layout::Page { w, h, ops }) {
+                Ok(()) => ("Diagram copied as image".into(), now),
+                Err(e) => (e, now),
+            };
+        }
     }
     ctx.request_repaint();
 }
@@ -1873,7 +2167,7 @@ fn diagram_box(ui: &mut egui::Ui, rect: egui::Rect, id: Id, tab_key: &str, n: us
 
     let mut act = None;
     let mut x = header.right() - 10.0;
-    let mut buttons = vec![("Pop out", 66.0, BoxAct::PopOut), ("Source", 60.0, BoxAct::Source)];
+    let mut buttons = vec![("Pop out", 66.0, BoxAct::PopOut), ("Source", 60.0, BoxAct::Source), ("Copy image", 86.0, BoxAct::CopyImage)];
     if d.kind == Kind::Db {
         buttons.push(("Copy SQL", 78.0, BoxAct::CopySql));
     }
@@ -1945,6 +2239,33 @@ fn open_in_file_manager(path: &std::path::Path) {
 }
 
 /// Opens a folder in the file manager or a URL in the browser.
+/// Puts a rendered page on the clipboard as an image. On Wayland, wl-copy
+/// is used when it is installed (the image then stays after Inkpad closes).
+fn copy_image(ctx: &egui::Context, page: &export::layout::Page) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        use std::io::Write;
+        let spawned = std::process::Command::new("wl-copy")
+            .args(["--type", "image/png"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        if let Ok(mut child) = spawned {
+            let png = export::raster::png(page, 2.0);
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(&png).map_err(|e| format!("Copy failed: {e}"))?;
+            }
+            // wl-copy forks into the background once it has the data
+            let _ = child.wait();
+            return Ok(());
+        }
+    }
+    let (w, h, rgba) = export::raster::rgba(page, 2.0);
+    ctx.copy_image(egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba));
+    Ok(())
+}
+
 fn open_external(target: &str) {
     let cmd = if cfg!(target_os = "macos") { "open" } else if cfg!(target_os = "windows") { "explorer" } else { "xdg-open" };
     let _ = std::process::Command::new(cmd).arg(target).spawn();
@@ -1972,6 +2293,21 @@ fn fence_block(kind: Kind, need_nl_before: bool) -> String {
         Kind::Db => "db",
     };
     format!("{}```{lang}\n{}\n```\n", if need_nl_before { "\n" } else { "" }, kind.template())
+}
+
+/// Replaces the selection (or inserts at the cursor) and puts the cursor after it.
+fn insert_at_cursor(ctx: &egui::Context, id: Id, text: &mut String, ins: &str) {
+    let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    let n = text.chars().count();
+    let (a, b) = state.cursor.char_range().map(|r| {
+        let (x, y) = (r.primary.index.0.min(n), r.secondary.index.0.min(n));
+        (x.min(y), x.max(y))
+    }).unwrap_or((n, n));
+    let (ba, bb) = (byte_at(text, a), byte_at(text, b));
+    text.replace_range(ba..bb, ins);
+    let c = a + ins.chars().count();
+    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(c))));
+    state.store(ctx, id);
 }
 
 fn apply_edit(ctx: &egui::Context, id: Id, text: &mut String, edit: Edit, lang: &str) {

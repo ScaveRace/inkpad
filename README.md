@@ -27,6 +27,12 @@ sudo apt install ./inkpad_X.Y.Z-1_amd64.deb
 
 **macOS:** download `inkpad-vX.Y.Z-macos-apple-silicon.zip` for M1 and later, or `inkpad-vX.Y.Z-macos-intel.zip` for older Macs.
 
+**Not tested yet:** the files below are built with every release, but nobody has tried them on a real machine. Please open an issue if something doesn't work.
+
+- **Windows:** `inkpad-vX.Y.Z-windows-x86_64-setup.exe` installs Inkpad with a Start menu entry. `inkpad-vX.Y.Z-windows-x86_64.exe` runs without installing. Windows may warn that the app is from an unknown publisher (it isn't signed). Click More info, then Run anyway.
+- **Any Linux (AppImage):** download `inkpad-vX.Y.Z-linux-x86_64.AppImage`, make it executable with `chmod +x` and run it.
+- **Fedora / openSUSE:** `sudo dnf install ./inkpad-X.Y.Z-1.x86_64.rpm`
+
 On macOS, unzip it and move `Inkpad.app` to Applications. The app isn't signed with an Apple certificate, so the first time you open it, right-click it and choose **Open**, then confirm. After that it opens normally. If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/Inkpad.app`.
 
 To update, install the new version the same way. Inkpad shows a card in the sidebar when one is out.
@@ -160,6 +166,24 @@ Editor controls:
 - Source shows the block's text, Diagram switches back
 - Pop out opens the same diagram in its own window, close it to bring the diagram back inline
 
+## Links between notes
+
+Write `[[Note title]]` to link to another note, `[[Folder/Note title]]` when two folders have a note with the same name, or `[[Note title|other text]]` to show different text. **Ctrl+click** a link (or put the cursor on it and press **Alt+Enter**) to open it. A link to a note that doesn't exist yet creates it.
+
+Ctrl+Shift+K picks a note from a list and inserts the link. Under the title of each note, "Linked from" lists the notes that link to it. Renaming a note updates every link to it.
+
+## Export, print and images
+
+The Export menu in the toolbar (also in Ctrl+P):
+
+- **PDF** (Ctrl+Shift+E): A4 pages with the same fonts, selectable text, diagrams as sharp vector drawings
+- **Print**: makes the PDF and opens it in your PDF viewer, print from there
+- **Word (.docx)**: headings use Word's heading styles, diagrams become images
+- **Copy note as image** (Ctrl+Shift+I): the whole note as a PNG on the clipboard, ready to paste into a chat or document
+- **Copy diagram as image**: the diagram the cursor is in. Every diagram also has a Copy image button.
+
+PDF and Word files go to your Downloads folder. Change it in Settings (Ctrl+,).
+
 ## AI assistant
 
 Press **Ctrl+L** (or the AI button in the toolbar) to open a chat on the right. The assistant sees the open note, what you selected and what is selected in a diagram. Ask it things like "build a network diagram of my home", "add a users table to the database diagram", "make the selection shorter" or "turn this into a checklist". It writes the changes straight into the note, and Undo under its answer puts the note back.
@@ -210,6 +234,10 @@ Ctrl on Linux, ⌘ on macOS. **Ctrl+P** opens the command palette: type a few le
 | Ctrl+Shift+D | Light or dark |
 | Ctrl+B / I / E | Bold / italic / inline code |
 | Ctrl+K | Link |
+| Ctrl+Shift+K | Link to another note |
+| Ctrl+click / Alt+Enter | Open the note link |
+| Ctrl+Shift+E | Export as PDF |
+| Ctrl+Shift+I | Copy note as image |
 | Ctrl+Shift+C | Code block (language picked next to the button) |
 | Ctrl+Enter | Toggle checkbox on the current line |
 | Ctrl+R | Run the code block the cursor is in |
@@ -229,6 +257,8 @@ Ctrl on Linux, ⌘ on macOS. **Ctrl+P** opens the command palette: type a few le
 | `src/update.rs` | Checks GitHub for a newer release |
 | `src/ai.rs` | Talks to the local AI server, streams answers |
 | `src/chat.rs` | The AI panel, what the model sees and how its changes are applied |
+| `src/links.rs` | `[[note links]]`: finding, resolving, renaming |
+| `src/export/` | PDF, Word and PNG export: Markdown to blocks, page layout, diagram drawing, writers |
 | `src/theme.rs` | Colours, fonts and the custom widgets (rows, tabs, icons) |
 | `src/diagram/network.rs` | Network editor, text format, routing and packet animation |
 | `src/diagram/db.rs` | Database editor, text format, SQL export |
