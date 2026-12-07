@@ -1,0 +1,18 @@
+[package]
+name = "inkpad"
+description = "A local, black and white Markdown notes app with Dracula code blocks"
+license = "MIT"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+dirs = "7.0.0"
+eframe = "0.37.0"
+egui = "0.37"
+serde_json = "1.0.157"
+ureq = "3.6.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

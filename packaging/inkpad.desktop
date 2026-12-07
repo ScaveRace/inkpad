@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Inkpad
+Comment=Local Markdown notes with diagrams and runnable code
+Exec=inkpad
+Terminal=false
+Categories=Office;Utility;TextEditor;
