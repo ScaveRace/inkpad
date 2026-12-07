@@ -2,7 +2,7 @@
 name = "inkpad"
 description = "A local, black and white Markdown notes app with Dracula code blocks"
 license = "MIT"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 
 [dependencies]
