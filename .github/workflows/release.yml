@@ -47,7 +47,7 @@ jobs:
           name: linux-x86_64
           path: out/*
 
-  # One macOS job builds both chips, so the release only waits for one macOS runner.
+  # One macOS job builds both chips and needs only one macOS runner.
   macos:
     needs: check-version
     runs-on: macos-latest
@@ -70,10 +70,11 @@ jobs:
             sed "s/__VERSION__/$ver/g" packaging/Info.plist > Inkpad.app/Contents/Info.plist
             ditto -c -k --keepParent Inkpad.app "out/inkpad-${GITHUB_REF_NAME}-macos-$name.zip"
           done
-      - uses: actions/upload-artifact@v4
+      # Attach straight to the release, so a slow macOS runner never holds up
+      # the Linux files. If this job is cancelled, re-run it later and the zips are added.
+      - uses: softprops/action-gh-release@v2
         with:
-          name: macos
-          path: out/*
+          files: out/*
 
   arch-package:
     needs: linux
@@ -105,7 +106,7 @@ jobs:
           path: out/*
 
   release:
-    needs: [linux, macos, arch-package]
+    needs: [linux, arch-package]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
