@@ -11,6 +11,7 @@ license=('MIT')
 depends=('gcc-libs' 'glibc' 'libxkbcommon' 'libglvnd' 'wayland' 'libx11' 'libxcursor' 'libxrandr' 'libxi')
 provides=('inkpad')
 conflicts=('inkpad')
+options=('!debug' '!strip')
 source=("inkpad-v${pkgver}-linux-x86_64.tar.gz::${url}/releases/download/v${pkgver}/inkpad-v${pkgver}-linux-x86_64.tar.gz")
 sha256sums=('SKIP')
 

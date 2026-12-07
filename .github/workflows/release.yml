@@ -98,7 +98,7 @@ jobs:
           chown -R builder /build
           su builder -c "makepkg --nodeps"
           mkdir -p "$GITHUB_WORKSPACE/out"
-          cp *.pkg.tar.zst "$GITHUB_WORKSPACE/out/"
+          cp $(ls *.pkg.tar.zst | grep -v -- -debug-) "$GITHUB_WORKSPACE/out/"
           cp PKGBUILD "$GITHUB_WORKSPACE/out/PKGBUILD"
       - uses: actions/upload-artifact@v4
         with:
