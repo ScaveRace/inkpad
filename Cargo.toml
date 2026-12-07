@@ -16,3 +16,17 @@ ureq = "3.6.0"
 opt-level = 3
 lto = "thin"
 strip = true
+
+# Used by `cargo deb` in the release workflow to build the Ubuntu/Debian package.
+[package.metadata.deb]
+maintainer = "ScaveRace <115305967+ScaveRace@users.noreply.github.com>"
+copyright = "2026, ScaveRace"
+license-file = ["LICENSE", "0"]
+section = "editors"
+priority = "optional"
+depends = "$auto, libxkbcommon0, libgl1, libwayland-client0, libx11-6, libxcursor1"
+assets = [
+  ["target/release/inkpad", "usr/bin/", "755"],
+  ["packaging/inkpad.desktop", "usr/share/applications/", "644"],
+  ["README.md", "usr/share/doc/inkpad/README.md", "644"],
+]

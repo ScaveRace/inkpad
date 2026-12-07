@@ -10,13 +10,26 @@ Your notes are plain `.md` files in `~/Notes`. Folders in the sidebar are real f
 
 ## Download
 
-Get the latest version from the [Releases page](https://github.com/ScaveRace/inkpad/releases/latest).
+Get the latest version from the [Releases page](https://github.com/ScaveRace/inkpad/releases/latest). Replace `X.Y.Z` below with the version number shown there.
 
-- **Linux (x86_64):** download `inkpad-vX.Y.Z-linux-x86_64.tar.gz`, unpack it and run `./inkpad`
-- **macOS Apple Silicon (M1 and later):** download `inkpad-vX.Y.Z-macos-apple-silicon.zip`
-- **macOS Intel:** download `inkpad-vX.Y.Z-macos-intel.zip`
+**CachyOS / Arch**
+```bash
+sudo pacman -U https://github.com/ScaveRace/inkpad/releases/download/vX.Y.Z/inkpad-bin-X.Y.Z-1-x86_64.pkg.tar.zst
+```
+
+**Ubuntu / Debian** (Ubuntu 22.04 and newer)
+```bash
+wget https://github.com/ScaveRace/inkpad/releases/download/vX.Y.Z/inkpad_X.Y.Z-1_amd64.deb
+sudo apt install ./inkpad_X.Y.Z-1_amd64.deb
+```
+
+**Other Linux (x86_64):** download `inkpad-vX.Y.Z-linux-x86_64.tar.gz`, unpack it and run `./inkpad`.
+
+**macOS:** download `inkpad-vX.Y.Z-macos-apple-silicon.zip` for M1 and later, or `inkpad-vX.Y.Z-macos-intel.zip` for older Macs.
 
 On macOS, unzip it and move `Inkpad.app` to Applications. The app isn't signed with an Apple certificate, so the first time you open it, right-click it and choose **Open**, then confirm. After that it opens normally. If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/Inkpad.app`.
+
+To update, install the new version the same way. Inkpad shows a card in the sidebar when one is out.
 
 ## Build and run
 
