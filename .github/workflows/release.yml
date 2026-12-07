@@ -21,70 +21,62 @@ jobs:
           echo "tag=$tag cargo=$ver"
           test "$tag" = "$ver"
 
-  build:
+  linux:
     needs: check-version
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            name: linux-x86_64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            name: macos-apple-silicon
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            name: macos-intel
-    runs-on: ${{ matrix.os }}
+    # Older Ubuntu, so the binary also runs on Ubuntu 22.04 (older glibc)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev
+      - run: cargo build --release --locked
+      - name: Package tar.gz
+        run: |
+          dir="inkpad-${GITHUB_REF_NAME}-linux-x86_64"
+          mkdir "$dir" out
+          cp target/release/inkpad README.md LICENSE packaging/inkpad.desktop "$dir"/
+          tar czf "out/$dir.tar.gz" "$dir"
+      - name: Debian package
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb --no-build -o out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: out/*
+
+  # One macOS job builds both chips, so the release only waits for one macOS runner.
+  macos:
+    needs: check-version
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-      - name: Linux build dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev
-      - run: cargo build --release --locked --target ${{ matrix.target }}
-
-      - name: Package (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          dir="inkpad-${GITHUB_REF_NAME}-${{ matrix.name }}"
-          mkdir "$dir"
-          cp target/${{ matrix.target }}/release/inkpad README.md LICENSE packaging/inkpad.desktop "$dir"/
-          tar czf "$dir.tar.gz" "$dir"
-          mkdir out && mv "$dir.tar.gz" out/
-          echo "ASSET=out/*" >> "$GITHUB_ENV"
-
-      - name: Debian package (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          cargo install cargo-deb --locked
-          cargo deb --no-build --target ${{ matrix.target }} -o out/
-
-      - name: Package (macOS app)
-        if: runner.os == 'macOS'
+      - name: Build and package both chips
         run: |
           ver="${GITHUB_REF_NAME#v}"
-          app="Inkpad.app"
-          mkdir -p "$app/Contents/MacOS"
-          cp target/${{ matrix.target }}/release/inkpad "$app/Contents/MacOS/inkpad"
-          sed "s/__VERSION__/$ver/g" packaging/Info.plist > "$app/Contents/Info.plist"
-          zipname="inkpad-${GITHUB_REF_NAME}-${{ matrix.name }}.zip"
-          ditto -c -k --keepParent "$app" "$zipname"
-          echo "ASSET=$zipname" >> "$GITHUB_ENV"
-
+          mkdir out
+          for pair in aarch64-apple-darwin:apple-silicon x86_64-apple-darwin:intel; do
+            target="${pair%%:*}"; name="${pair##*:}"
+            cargo build --release --locked --target "$target"
+            rm -rf Inkpad.app
+            mkdir -p Inkpad.app/Contents/MacOS
+            cp "target/$target/release/inkpad" Inkpad.app/Contents/MacOS/inkpad
+            sed "s/__VERSION__/$ver/g" packaging/Info.plist > Inkpad.app/Contents/Info.plist
+            ditto -c -k --keepParent Inkpad.app "out/inkpad-${GITHUB_REF_NAME}-macos-$name.zip"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.name }}
-          path: ${{ env.ASSET }}
+          name: macos
+          path: out/*
 
   arch-package:
-    needs: build
+    needs: linux
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
@@ -113,7 +105,7 @@ jobs:
           path: out/*
 
   release:
-    needs: [build, arch-package]
+    needs: [linux, macos, arch-package]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

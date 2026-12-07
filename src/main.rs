@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
+mod chat;
 mod config;
 mod diagram;
 mod markdown;
@@ -71,6 +73,7 @@ enum Dialog {
     ConfirmClose { idx: usize },
     Shortcuts,
     Settings { path: String, err: String },
+    Palette { query: String, sel: usize },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -83,6 +86,80 @@ enum Edit {
     ToggleCheck,
     Divider,
     Diagram(Kind),
+}
+
+/// Everything the app can do, for shortcuts and the command palette (Ctrl+P).
+#[derive(Clone, PartialEq)]
+enum Cmd {
+    NewNote,
+    NewFolder,
+    Save,
+    CloseTab,
+    NextTab,
+    PrevTab,
+    Rename,
+    Move,
+    Delete,
+    Search,
+    ToggleSidebar,
+    ToggleChat,
+    NewChat,
+    ToggleOutput,
+    RunBlock,
+    Settings,
+    ToggleTheme,
+    Shortcuts,
+    CheckUpdates,
+    Format(Edit),
+    Open(String, String),
+}
+
+/// (command, name in the palette, shortcut shown next to it)
+fn commands() -> Vec<(Cmd, &'static str, &'static str)> {
+    vec![
+        (Cmd::NewNote, "New note", "Ctrl+N"),
+        (Cmd::NewFolder, "New folder", "Ctrl+Shift+N"),
+        (Cmd::Save, "Save", "Ctrl+S"),
+        (Cmd::CloseTab, "Close tab", "Ctrl+W"),
+        (Cmd::NextTab, "Next tab", "Ctrl+Tab"),
+        (Cmd::PrevTab, "Previous tab", "Ctrl+Shift+Tab"),
+        (Cmd::Rename, "Rename note", "F2"),
+        (Cmd::Move, "Move note to folder", ""),
+        (Cmd::Delete, "Delete note", ""),
+        (Cmd::Search, "Search notes", "Ctrl+Shift+F"),
+        (Cmd::ToggleSidebar, "Show or hide sidebar", "Ctrl+\\"),
+        (Cmd::ToggleChat, "AI assistant: open or focus", "Ctrl+L"),
+        (Cmd::NewChat, "AI assistant: new chat", "Ctrl+Shift+L"),
+        (Cmd::ToggleOutput, "Show or hide output panel", "Ctrl+Shift+O"),
+        (Cmd::RunBlock, "Run code block at cursor", "Ctrl+R"),
+        (Cmd::Settings, "Settings", "Ctrl+,"),
+        (Cmd::ToggleTheme, "Toggle light and dark", "Ctrl+Shift+D"),
+        (Cmd::Shortcuts, "Show shortcuts", "F1"),
+        (Cmd::CheckUpdates, "Check for updates", ""),
+        (Cmd::Format(Edit::Wrap("**")), "Bold", "Ctrl+B"),
+        (Cmd::Format(Edit::Wrap("*")), "Italic", "Ctrl+I"),
+        (Cmd::Format(Edit::Wrap("~~")), "Strikethrough", ""),
+        (Cmd::Format(Edit::Wrap("`")), "Inline code", "Ctrl+E"),
+        (Cmd::Format(Edit::Link), "Link", "Ctrl+K"),
+        (Cmd::Format(Edit::Heading(1)), "Heading 1", "Ctrl+1"),
+        (Cmd::Format(Edit::Heading(2)), "Heading 2", "Ctrl+2"),
+        (Cmd::Format(Edit::Heading(3)), "Heading 3", "Ctrl+3"),
+        (Cmd::Format(Edit::Heading(0)), "Normal text", "Ctrl+0"),
+        (Cmd::Format(Edit::Prefix("- ")), "Bulleted list", ""),
+        (Cmd::Format(Edit::Prefix("- [ ] ")), "Checklist", ""),
+        (Cmd::Format(Edit::ToggleCheck), "Toggle checkbox", "Ctrl+Enter"),
+        (Cmd::Format(Edit::Prefix("> ")), "Quote", ""),
+        (Cmd::Format(Edit::Divider), "Divider", ""),
+        (Cmd::Format(Edit::CodeBlock), "Insert code block", "Ctrl+Shift+C"),
+        (Cmd::Format(Edit::Diagram(Kind::Network)), "Insert network diagram", ""),
+        (Cmd::Format(Edit::Diagram(Kind::Db)), "Insert database diagram", ""),
+    ]
+}
+
+/// Every word of the query appears in the name (case does not matter).
+fn palette_match(name: &str, query: &str) -> bool {
+    let name = name.to_lowercase();
+    query.to_lowercase().split_whitespace().all(|w| name.contains(w))
 }
 
 /// What a click on a diagram container's buttons asks for.
@@ -121,6 +198,13 @@ struct App {
     updates: update::Checker,
     update_dismissed: bool,
     check_updates: bool,
+    chat: chat::Chat,
+    show_sidebar: bool,
+    focus_search: bool,
+    /// The chat box had keyboard focus at the start of this frame
+    chat_has_focus: bool,
+    /// Editor whose cursor must be forgotten (its text was replaced)
+    reset_cursor_key: Option<String>,
 }
 
 impl App {
@@ -152,6 +236,11 @@ impl App {
             updates: update::Checker::default(),
             update_dismissed: false,
             check_updates: config::check_updates(),
+            chat: chat::Chat::default(),
+            show_sidebar: true,
+            focus_search: false,
+            chat_has_focus: false,
+            reset_cursor_key: None,
         };
         app.refresh();
         app.restore_session();
@@ -380,64 +469,311 @@ impl App {
         let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
         let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
         let act = |s: KeyboardShortcut| ctx.input_mut(|i| i.consume_shortcut(&s));
-        if act(cmd(Key::S)) {
-            if let Some(a) = self.active {
-                let i = a;
-                if self.tabs[i].dirty() {
-                    self.save(i, now)
-                } else {
-                    self.say("Already saved", now)
-                }
+        // egui ignores Shift when a pattern doesn't ask for it, so every
+        // Ctrl+Shift+X has to be checked before its Ctrl+X.
+        if act(cmd_shift(Key::P)) {
+            self.open_palette();
+        }
+        let shifted = [
+            (Key::N, Cmd::NewFolder),
+            (Key::F, Cmd::Search),
+            (Key::L, Cmd::NewChat),
+            (Key::O, Cmd::ToggleOutput),
+            (Key::D, Cmd::ToggleTheme),
+            (Key::C, Cmd::Format(Edit::CodeBlock)),
+        ];
+        for (k, c) in shifted {
+            if act(cmd_shift(k)) {
+                self.run_cmd(c, now);
             }
         }
-        if act(cmd(Key::N)) {
-            let folder = self.active.map(|a| self.tabs[a].folder.clone()).unwrap_or_default();
-            self.dialog = Dialog::NewNote { folder, title: String::new(), err: String::new() };
+        if act(KeyboardShortcut::new(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab)) {
+            self.run_cmd(Cmd::PrevTab, now);
         }
-        if act(cmd(Key::W)) {
-            if let Some(a) = self.active {
-                if self.tabs[a].dirty() {
-                    self.dialog = Dialog::ConfirmClose { idx: a };
-                } else {
-                    self.close(a);
-                }
-            }
+        if act(KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)) {
+            self.run_cmd(Cmd::NextTab, now);
         }
-        if act(cmd(Key::B)) {
-            self.pending = Some(Edit::Wrap("**"));
+        if act(cmd(Key::P)) {
+            self.open_palette();
         }
-        if act(cmd(Key::I)) {
-            self.pending = Some(Edit::Wrap("*"));
-        }
-        if act(cmd(Key::E)) {
-            self.pending = Some(Edit::Wrap("`"));
-        }
-        if act(cmd(Key::K)) {
-            self.pending = Some(Edit::Link);
-        }
-        if act(cmd_shift(Key::C)) {
-            self.pending = Some(Edit::CodeBlock);
-        }
-        if act(cmd(Key::R)) {
-            self.run_at_cursor = true;
-        }
-        if act(cmd(Key::Enter)) {
-            self.pending = Some(Edit::ToggleCheck);
-        }
-        for (k, n) in [(Key::Num1, 1u8), (Key::Num2, 2), (Key::Num3, 3), (Key::Num0, 0)] {
+        let chat_focused = ctx.memory(|m| m.has_focus(chat::input_id()));
+        let plain = [
+            (Key::S, Cmd::Save),
+            (Key::N, Cmd::NewNote),
+            (Key::W, Cmd::CloseTab),
+            (Key::L, Cmd::ToggleChat),
+            (Key::Backslash, Cmd::ToggleSidebar),
+            (Key::Comma, Cmd::Settings),
+        ];
+        for (k, c) in plain {
             if act(cmd(k)) {
-                self.pending = Some(Edit::Heading(n));
+                self.run_cmd(c, now);
             }
         }
-        if act(KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)) && !self.tabs.is_empty() {
-            self.active = Some(self.active.map(|a| (a + 1) % self.tabs.len()).unwrap_or(0));
+        // note formatting, not while typing in the chat box
+        if !chat_focused {
+            let fmt = [
+                (Key::B, Edit::Wrap("**")),
+                (Key::I, Edit::Wrap("*")),
+                (Key::E, Edit::Wrap("`")),
+                (Key::K, Edit::Link),
+                (Key::Enter, Edit::ToggleCheck),
+                (Key::Num1, Edit::Heading(1)),
+                (Key::Num2, Edit::Heading(2)),
+                (Key::Num3, Edit::Heading(3)),
+                (Key::Num0, Edit::Heading(0)),
+            ];
+            for (k, e) in fmt {
+                if act(cmd(k)) {
+                    self.pending = Some(e);
+                }
+            }
+            if act(cmd(Key::R)) {
+                self.run_cmd(Cmd::RunBlock, now);
+            }
         }
-        if act(KeyboardShortcut::new(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab)) && !self.tabs.is_empty() {
-            let n = self.tabs.len();
-            self.active = Some(self.active.map(|a| (a + n - 1) % n).unwrap_or(0));
+        // Alt+1..9 jumps to a tab
+        let nums = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+        for (i, k) in nums.into_iter().enumerate() {
+            if act(KeyboardShortcut::new(Modifiers::ALT, k)) && i < self.tabs.len() {
+                self.active = Some(i);
+                self.focus_editor = true;
+            }
+        }
+        if act(KeyboardShortcut::new(Modifiers::NONE, Key::F2)) {
+            self.run_cmd(Cmd::Rename, now);
         }
         if act(KeyboardShortcut::new(Modifiers::NONE, Key::F1)) {
-            self.dialog = Dialog::Shortcuts;
+            self.run_cmd(Cmd::Shortcuts, now);
+        }
+    }
+
+    fn open_palette(&mut self) {
+        self.dialog = Dialog::Palette { query: String::new(), sel: 0 };
+    }
+
+    fn run_cmd(&mut self, c: Cmd, now: f64) {
+        let current = self.active.map(|a| (self.tabs[a].folder.clone(), self.tabs[a].title.clone()));
+        match c {
+            Cmd::NewNote => {
+                let folder = current.map(|c| c.0).unwrap_or_default();
+                self.dialog = Dialog::NewNote { folder, title: String::new(), err: String::new() };
+            }
+            Cmd::NewFolder => self.dialog = Dialog::NewFolder { name: String::new(), err: String::new() },
+            Cmd::Save => {
+                if let Some(a) = self.active {
+                    if self.tabs[a].dirty() {
+                        self.save(a, now)
+                    } else {
+                        self.say("Already saved", now)
+                    }
+                }
+            }
+            Cmd::CloseTab => {
+                if let Some(a) = self.active {
+                    if self.tabs[a].dirty() {
+                        self.dialog = Dialog::ConfirmClose { idx: a };
+                    } else {
+                        self.close(a);
+                    }
+                }
+            }
+            Cmd::NextTab | Cmd::PrevTab if !self.tabs.is_empty() => {
+                let n = self.tabs.len();
+                let step = if c == Cmd::NextTab { 1 } else { n - 1 };
+                self.active = Some(self.active.map(|a| (a + step) % n).unwrap_or(0));
+                self.focus_editor = true;
+            }
+            Cmd::NextTab | Cmd::PrevTab => {}
+            Cmd::Rename => {
+                if let Some((folder, title)) = current {
+                    self.dialog = Dialog::Rename { folder, old: title.clone(), new: title, err: String::new() };
+                }
+            }
+            Cmd::Move => {
+                if let Some((folder, title)) = current {
+                    self.dialog = Dialog::Move { to: folder.clone(), folder, title, err: String::new() };
+                }
+            }
+            Cmd::Delete => {
+                if let Some((folder, title)) = current {
+                    self.dialog = Dialog::ConfirmDelete { folder, title };
+                }
+            }
+            Cmd::Search => {
+                self.show_sidebar = true;
+                self.focus_search = true;
+            }
+            Cmd::ToggleSidebar => self.show_sidebar = !self.show_sidebar,
+            Cmd::ToggleChat => {
+                let focused = self.chat.open && self.chat_has_focus;
+                if !self.chat.open {
+                    self.chat.open = true;
+                    self.chat.focus_input = true;
+                } else if focused {
+                    self.chat.open = false;
+                    self.focus_editor = true;
+                } else {
+                    self.chat.focus_input = true;
+                }
+            }
+            Cmd::NewChat => {
+                self.chat_event(chat::Event::Clear, now);
+                self.chat.open = true;
+                self.chat.focus_input = true;
+            }
+            Cmd::ToggleOutput => self.show_output = !self.show_output,
+            Cmd::RunBlock => self.run_at_cursor = true,
+            Cmd::Settings => self.dialog = Dialog::Settings { path: self.store.root.display().to_string(), err: String::new() },
+            Cmd::ToggleTheme => {
+                self.dark = !self.dark;
+                self.layout_cache.clear();
+            }
+            Cmd::Shortcuts => self.dialog = Dialog::Shortcuts,
+            Cmd::CheckUpdates => {
+                self.updates.start(true);
+                self.update_dismissed = false;
+                self.say("Checking for updates…", now);
+            }
+            Cmd::Format(e) => self.pending = Some(e),
+            Cmd::Open(folder, title) => self.open(&folder, &title, now),
+        }
+    }
+
+    // ---------- AI chat
+
+    /// Selection of the active note's editor as a byte range.
+    fn editor_selection(&self, ctx: &egui::Context, a: usize) -> std::ops::Range<usize> {
+        let text = &self.tabs[a].text;
+        let id = Id::unique(("editor", self.tabs[a].key()));
+        let n = text.chars().count();
+        let state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+        let (x, y) = state.cursor.char_range().map(|r| (r.primary.index.0.min(n), r.secondary.index.0.min(n))).unwrap_or((n, n));
+        byte_at(text, x.min(y))..byte_at(text, x.max(y))
+    }
+
+    fn chat_send(&mut self, ctx: &egui::Context, request: String) {
+        let user = chat::Msg { user: true, raw: request.clone(), done: Vec::new(), error: None, undo: None };
+        let Some(a) = self.active else {
+            self.chat.msgs.push(user);
+            self.chat.msgs.push(chat::Msg { user: false, raw: String::new(), done: Vec::new(), error: Some("Open a note first. The assistant works on the open note.".into()), undo: None });
+            return;
+        };
+        let sel = self.editor_selection(ctx, a);
+        let tab = &self.tabs[a];
+        let key = tab.key();
+        let mut diagram_sel: Vec<(usize, String)> =
+            self.diagrams.iter().filter(|((k, _), _)| *k == key).filter_map(|((_, n), d)| d.selection().map(|s| (*n, s))).collect();
+        diagram_sel.sort();
+        let note = chat::NoteContext { folder: tab.folder.clone(), title: tab.title.clone(), text: tab.text.clone(), sel: sel.clone(), diagram_sel };
+        let mut history = self.chat.history();
+        history.push((ai::Role::User, chat::context_message(&note, &request)));
+        let pending = chat::Pending { tab_key: key, folder: tab.folder.clone(), sel_text: tab.text[sel.clone()].to_string(), sel };
+        self.chat.msgs.push(user);
+        self.chat.msgs.push(chat::Msg { user: false, raw: String::new(), done: Vec::new(), error: None, undo: None });
+        let job = ai::Job::start(&self.chat.settings, history, ctx.clone());
+        self.chat.job = Some((job, pending));
+    }
+
+    /// Forget the editor's cursor after the text was replaced from outside.
+    fn reset_cursor(&self, ctx: &egui::Context, key: &str) {
+        let id = Id::unique(("editor", key.to_string()));
+        if let Some(mut st) = egui::text_edit::TextEditState::load(ctx, id) {
+            st.cursor.set_char_range(None);
+            st.store(ctx, id);
+        }
+    }
+
+    /// When the answer is complete, apply its actions to the note.
+    fn chat_poll(&mut self, ctx: &egui::Context, now: f64) {
+        let Some((job, _)) = &self.chat.job else { return };
+        let (text, _, done, error) = job.snapshot();
+        if !done {
+            return;
+        }
+        let Some((_, pending)) = self.chat.job.take() else { return };
+        let (_, actions, unfinished) = chat::parse_reply(&text);
+        let ti = self.tabs.iter().position(|t| t.key() == pending.tab_key);
+        let before = ti.map(|i| self.tabs[i].text.clone());
+        let (mut done_lines, mut errors) = (Vec::new(), Vec::new());
+        for act in &actions {
+            match act {
+                chat::Action::NewNote(title, body) => {
+                    let f = pending.folder.clone();
+                    let result = self.store.create_note(&f, title).and_then(|_| self.store.write(&f, title, body));
+                    match result {
+                        Ok(()) => {
+                            self.refresh();
+                            self.open(&f, title, now);
+                            done_lines.push(act.describe());
+                        }
+                        Err(e) => errors.push(format!("Could not create “{title}”: {e}")),
+                    }
+                }
+                _ => match ti {
+                    Some(i) => match chat::apply(&mut self.tabs[i].text, act, &pending.sel, &pending.sel_text) {
+                        Ok(()) => done_lines.push(act.describe()),
+                        Err(e) => errors.push(e),
+                    },
+                    None => errors.push("The note was closed before the answer came".into()),
+                },
+            }
+        }
+        if unfinished {
+            errors.push("The answer stopped in the middle of a change, so that part was not applied.".into());
+        }
+        let mut undo = None;
+        if let (Some(i), Some(old)) = (ti, before) {
+            chat::tidy_diagrams(&mut self.tabs[i].text, &old);
+            if self.tabs[i].text != old {
+                self.tabs[i].last_edit = now;
+                self.reset_cursor(ctx, &pending.tab_key);
+                undo = Some((pending.tab_key.clone(), old));
+            }
+        }
+        if let Some(e) = error {
+            errors.insert(0, e);
+        }
+        if let Some(m) = self.chat.msgs.last_mut() {
+            m.raw = text;
+            m.done = done_lines;
+            m.undo = undo;
+            m.error = if errors.is_empty() { None } else { Some(errors.join("\n")) };
+        }
+    }
+
+    fn chat_event(&mut self, ev: chat::Event, now: f64) {
+        match ev {
+            chat::Event::Send(_) => {} // needs the egui context, handled in ui()
+            chat::Event::Stop => {
+                if let Some((j, _)) = &self.chat.job {
+                    j.stop();
+                }
+            }
+            chat::Event::Undo(i) => {
+                let Some((key, old)) = self.chat.msgs.get_mut(i).and_then(|m| m.undo.take()) else { return };
+                match self.tabs.iter().position(|t| t.key() == key) {
+                    Some(ti) => {
+                        self.tabs[ti].text = old;
+                        self.tabs[ti].last_edit = now;
+                        self.chat.msgs[i].done.push("Undone".into());
+                        self.reset_cursor_key = Some(key);
+                    }
+                    None => self.say("Open the note again to undo", now),
+                }
+            }
+            chat::Event::Clear => {
+                if let Some((j, _)) = self.chat.job.take() {
+                    j.stop();
+                }
+                self.chat.msgs.clear();
+            }
+            chat::Event::Close => {
+                self.chat.open = false;
+                self.focus_editor = true;
+            }
+            chat::Event::FocusEditor => self.focus_editor = true,
+            chat::Event::OpenSettings => self.run_cmd(Cmd::Settings, now),
         }
     }
 
@@ -460,12 +796,24 @@ impl App {
         ui.add_space(10.0);
         let search = ui.add(
             egui::TextEdit::singleline(&mut self.query)
-                .hint_text("Search notes")
+                .hint_text("Search notes (Ctrl+Shift+F)")
                 .desired_width(f32::INFINITY)
                 .margin(egui::Margin::symmetric(10, 8)),
         );
         if search.changed() {
             self.hits = self.store.search(&self.query);
+        }
+        if self.focus_search {
+            search.request_focus();
+            self.focus_search = false;
+        }
+        if search.lost_focus() {
+            let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
+            if enter && let Some(h) = self.hits.first().cloned() {
+                self.open(&h.folder, &h.title, now);
+            } else if esc || enter {
+                self.focus_editor = true;
+            }
         }
         ui.add_space(12.0);
 
@@ -584,7 +932,7 @@ impl App {
                 if theme::icon_button(ui, theme::Icon::Help, "Shortcuts (F1)", &t).clicked() {
                     self.dialog = Dialog::Shortcuts;
                 }
-                if theme::icon_button(ui, theme::Icon::Gear, "Settings: notes folder", &t).clicked() {
+                if theme::icon_button(ui, theme::Icon::Gear, "Settings (Ctrl+,)", &t).clicked() {
                     self.dialog = Dialog::Settings { path: self.store.root.display().to_string(), err: String::new() };
                 }
             });
@@ -680,6 +1028,14 @@ impl App {
                     }
                 }
             });
+            theme::separator(ui, &t);
+            if tool(ui, RichText::new("AI").family(theme::semibold()), "AI assistant (Ctrl+L)") {
+                if self.chat.open {
+                    self.chat.open = false;
+                } else {
+                    self.run_cmd(Cmd::ToggleChat, now);
+                }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (msg, at) = &self.status;
                 let text = if !msg.is_empty() && now - at < 2.5 {
@@ -917,8 +1273,22 @@ impl App {
         let mut close = false;
         let mut action: Option<Box<dyn FnOnce(&mut App)>> = None;
         let folders: Vec<String> = self.folders.iter().map(|f| f.name.clone()).collect();
+        let palette_items: Vec<(Cmd, String, &'static str)> = if matches!(self.dialog, Dialog::Palette { .. }) {
+            let mut v: Vec<(Cmd, String, &'static str)> = commands().into_iter().map(|(c, l, k)| (c, l.to_string(), k)).collect();
+            for f in &self.folders {
+                let place = if f.name.is_empty() { "Inbox" } else { &f.name };
+                for n in &f.notes {
+                    v.push((Cmd::Open(f.name.clone(), n.clone()), format!("Open: {n}  ({place})"), ""));
+                }
+            }
+            v
+        } else {
+            Vec::new()
+        };
         let check_updates = &mut self.check_updates;
         let updates = &self.updates;
+        let ai_settings = &mut self.chat.settings;
+        let ai_models = self.chat.models.clone();
         let modal = |id: &str, ctx: &egui::Context, body: &mut dyn FnMut(&mut egui::Ui)| {
             egui::Modal::new(Id::unique(id))
                 .frame(theme::dialog_frame(&t))
@@ -1146,6 +1516,57 @@ impl App {
                         };
                         ui.label(RichText::new(msg).size(12.5).color(t.muted));
                     });
+                    ui.add_space(18.0);
+                    theme::dialog_title(ui, "AI assistant", &t);
+                    ui.label(RichText::new("Address of a local AI server with the OpenAI chat API, for example llama.cpp's llama-server or LM Studio. Nothing leaves your computer unless you enter a remote address.").size(12.5).color(t.muted));
+                    ui.add_space(6.0);
+                    let mut changed = false;
+                    ui.horizontal(|ui| {
+                        for (name, url) in ai::PRESETS {
+                            if ui.small_button(name).on_hover_text(url).clicked() {
+                                ai_settings.url = url.to_string();
+                                changed = true;
+                            }
+                        }
+                    });
+                    changed |= ui
+                        .add(egui::TextEdit::singleline(&mut ai_settings.url).hint_text(ai::DEFAULT_URL).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace).margin(egui::Margin::symmetric(10, 8)))
+                        .changed();
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Model").size(12.5).color(t.muted));
+                        changed |= ui.add(egui::TextEdit::singleline(&mut ai_settings.model).hint_text("empty = the loaded one").desired_width(230.0)).changed();
+                        if ui.button("Load models").on_hover_text("Ask the server which models it has").clicked() {
+                            ai::load_models(ai_settings, ai_models.clone(), ctx.clone());
+                        }
+                    });
+                    match ai_models.lock().map(|g| g.clone()).unwrap_or_default() {
+                        ai::Models::Idle => {}
+                        ai::Models::Loading => {
+                            ui.label(RichText::new("Asking the server…").size(12.5).color(t.muted));
+                        }
+                        ai::Models::Ready(list) if list.is_empty() => {
+                            ui.label(RichText::new("The server answered but has no models loaded.").size(12.5).color(t.muted));
+                        }
+                        ai::Models::Ready(list) => {
+                            ui.horizontal_wrapped(|ui| {
+                                for m in list {
+                                    if ui.selectable_label(ai_settings.model == m, &m).clicked() {
+                                        ai_settings.model = m.clone();
+                                        changed = true;
+                                    }
+                                }
+                            });
+                        }
+                        ai::Models::Failed(e) => theme::error(ui, &e, &t),
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("API key").size(12.5).color(t.muted));
+                        changed |= ui.add(egui::TextEdit::singleline(&mut ai_settings.key).password(true).hint_text("only if the server needs one").desired_width(230.0)).changed();
+                    });
+                    if changed {
+                        ai_settings.save();
+                    }
                     let (ok, cancel) = theme::dialog_buttons(ui, "Use this folder", &t);
                     if ok {
                         let p = config::expand(path);
@@ -1155,27 +1576,82 @@ impl App {
                 });
                 close |= esc;
             }
+            Dialog::Palette { query, sel } => {
+                let esc = modal("palette", ctx, &mut |ui| {
+                    ui.set_width(540.0);
+                    let shown: Vec<usize> = palette_items.iter().enumerate().filter(|(_, it)| palette_match(&it.1, query)).map(|(i, _)| i).collect();
+                    let (down, up, enter) = ui.input_mut(|i| {
+                        (i.consume_key(Modifiers::NONE, Key::ArrowDown), i.consume_key(Modifiers::NONE, Key::ArrowUp), i.consume_key(Modifiers::NONE, Key::Enter))
+                    });
+                    if down {
+                        *sel += 1;
+                    }
+                    if up {
+                        *sel = sel.saturating_sub(1);
+                    }
+                    let r = ui.add(
+                        egui::TextEdit::singleline(query)
+                            .hint_text("Type a command or a note title. Up and Down to pick, Enter to run.")
+                            .desired_width(f32::INFINITY)
+                            .margin(egui::Margin::symmetric(10, 8)),
+                    );
+                    r.request_focus();
+                    if r.changed() {
+                        *sel = 0;
+                    }
+                    *sel = (*sel).min(shown.len().saturating_sub(1));
+                    ui.add_space(8.0);
+                    let mut picked = if enter { shown.get(*sel).copied() } else { None };
+                    egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, true]).show(ui, |ui| {
+                        if shown.is_empty() {
+                            ui.label(RichText::new("Nothing found").color(t.muted));
+                        }
+                        for (row, &i) in shown.iter().enumerate() {
+                            let (_, label, keys) = &palette_items[i];
+                            let selected = row == *sel;
+                            let r = theme::row(ui, label, (!keys.is_empty()).then_some(*keys), selected, 8.0, &t);
+                            if selected && (up || down) {
+                                r.scroll_to_me(None);
+                            }
+                            if r.clicked() {
+                                picked = Some(i);
+                            }
+                        }
+                    });
+                    if let Some(i) = picked {
+                        let c = palette_items[i].0.clone();
+                        action = Some(Box::new(move |app: &mut App| {
+                            app.dialog = Dialog::None;
+                            app.run_cmd(c, now);
+                        }));
+                    }
+                });
+                close |= esc;
+            }
             Dialog::Shortcuts => {
                 let esc = modal("keys", ctx, &mut |ui| {
                     theme::dialog_title(ui, "Shortcuts", &t);
-                    let m = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
-                    egui::Grid::new("keys").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
-                        for (k, d) in [
-                            ("S", "Save"), ("N", "New note"), ("W", "Close tab"), ("B", "Bold"), ("I", "Italic"),
-                            ("E", "Inline code"), ("K", "Link"), ("Shift+C", "Code block"), ("Enter", "Toggle checkbox"), ("R", "Run code block at cursor"),
-                            ("1 / 2 / 3", "Heading"), ("0", "Normal text"),
-                        ] {
-                            ui.label(RichText::new(format!("{m}+{k}")).monospace().color(t.text));
-                            ui.label(RichText::new(d).color(t.muted));
-                            ui.end_row();
-                        }
-                        ui.label(RichText::new("Ctrl+Tab").monospace().color(t.text));
-                        ui.label(RichText::new("Next tab").color(t.muted));
-                        ui.end_row();
+                    ui.set_width(460.0);
+                    let mac = cfg!(target_os = "macos");
+                    let keys = |k: &str| if mac { k.replace("Ctrl+Tab", "⌃Tab").replace("Ctrl+", "⌘").replace("Alt+", "⌥") } else { k.to_string() };
+                    let mut list: Vec<(String, String)> = vec![("Ctrl+P".into(), "Command palette: every action and every note".into())];
+                    list.extend(commands().into_iter().filter(|c| !c.2.is_empty()).map(|(_, l, k)| (k.to_string(), l.to_string())));
+                    list.push(("Alt+1 … 9".into(), "Go to tab 1 to 9".into()));
+                    list.push(("Enter".into(), "In search: open the first result. In the chat: send".into()));
+                    list.push(("Shift+Enter".into(), "New line in the chat box".into()));
+                    list.push(("Esc".into(), "Back to the note (from search or chat), or close a dialog".into()));
+                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        egui::Grid::new("keys").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
+                            for (k, d) in &list {
+                                ui.label(RichText::new(keys(k)).monospace().color(t.text));
+                                ui.label(RichText::new(d).color(t.muted));
+                                ui.end_row();
+                            }
+                        });
                     });
                     ui.add_space(10.0);
                     ui.label(RichText::new("Diagrams").family(theme::semibold()).color(t.text));
-                    ui.add(egui::Label::new(RichText::new("network and db blocks open inline in the note. Source shows their text, Pop out opens a window, and the Diagram menu in the toolbar inserts a new one.").size(12.5).color(t.muted)).wrap());
+                    ui.add(egui::Label::new(RichText::new("network and db blocks open inline in the note. Source shows their text, Pop out opens a window, and the Diagram menu in the toolbar inserts a new one. Inside a diagram: F fits it, L links, P pings, Delete removes the selection, Esc cancels.").size(12.5).color(t.muted)).wrap());
                     ui.add_space(12.0);
                     if ui.button("Close").clicked() {
                         close = true;
@@ -1203,9 +1679,11 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         let t = Theme::get(self.dark);
 
+        self.chat_has_focus = ctx.memory(|m| m.has_focus(chat::input_id()));
         if matches!(self.dialog, Dialog::None) {
             self.shortcuts(&ctx, now);
         }
+        self.chat_poll(&ctx, now);
 
         self.sync_diagrams();
 
@@ -1230,15 +1708,37 @@ impl eframe::App for App {
             self.session_sig = Some(sig);
         }
 
-        egui::Panel::left("sidebar")
-            .resizable(true)
-            .default_size(270.0)
-            .size_range(200.0..=420.0)
-            .frame(egui::Frame::NONE.fill(t.panel).inner_margin(egui::Margin::symmetric(12, 0)).stroke(egui::Stroke::NONE))
-            .show(ui, |ui| {
-                egui::Panel::bottom("sidebar-footer").frame(egui::Frame::NONE).show_separator_line(false).show(ui, |ui| self.sidebar_footer(ui));
-                self.sidebar(ui, now);
-            });
+        if self.show_sidebar {
+            egui::Panel::left("sidebar")
+                .resizable(true)
+                .default_size(270.0)
+                .size_range(200.0..=420.0)
+                .frame(egui::Frame::NONE.fill(t.panel).inner_margin(egui::Margin::symmetric(12, 0)).stroke(egui::Stroke::NONE))
+                .show(ui, |ui| {
+                    egui::Panel::bottom("sidebar-footer").frame(egui::Frame::NONE).show_separator_line(false).show(ui, |ui| self.sidebar_footer(ui));
+                    self.sidebar(ui, now);
+                });
+        }
+
+        if self.chat.open {
+            let title = self.active.map(|a| self.tabs[a].title.clone());
+            let mut events = Vec::new();
+            egui::Panel::right("chat")
+                .resizable(true)
+                .default_size(380.0)
+                .size_range(300.0..=720.0)
+                .frame(egui::Frame::NONE.fill(t.panel).inner_margin(egui::Margin::symmetric(14, 0)))
+                .show(ui, |ui| events = self.chat.ui(ui, &t, title.as_deref()));
+            for ev in events {
+                match ev {
+                    chat::Event::Send(text) => self.chat_send(&ctx, text),
+                    other => self.chat_event(other, now),
+                }
+            }
+        }
+        if let Some(key) = self.reset_cursor_key.take() {
+            self.reset_cursor(&ctx, &key);
+        }
 
         egui::Panel::top("tabs")
             .frame(egui::Frame::NONE.fill(t.panel).inner_margin(egui::Margin { left: 10, right: 10, top: 8, bottom: 0 }))

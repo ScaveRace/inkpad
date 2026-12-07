@@ -24,6 +24,14 @@ Inkpad is a local desktop notes app for Linux and macOS, written in Rust with eg
 - Database: tables with typed columns, primary keys, unique, nullable and foreign keys, crow's-foot relationship lines, broken references in red, Copy SQL for CREATE TABLE statements
 - Diagrams open inline in the note. Source switches to the text, Pop out opens a separate window.
 
+**AI assistant**
+- A chat panel on the right (Ctrl+L) that talks to a local model through the OpenAI chat API (llama.cpp, LM Studio, Ollama). Address, model and key are set in Settings and stored per computer.
+- The model gets the note, the selection, the list of fenced blocks and what is selected in a diagram. It answers with tags (`<replace_selection>`, `<replace_block n="2">`, `<append>`, `<replace_note>`, `<new_note title="..">`), which works with small models that have no tool calling. Changes go straight into the note and every answer has an Undo.
+- Network blocks the AI wrote are tidied: overlapping devices are spread out.
+
+**Keyboard**
+- Command palette (Ctrl+P) lists every action and every note. F1 lists all shortcuts.
+
 **Safety**
 - File names with `/`, `\` or a leading dot are refused, so a title can't write outside the notes folder (path traversal)
 - Code only runs when you press Run
@@ -35,7 +43,7 @@ Inkpad is a local desktop notes app for Linux and macOS, written in Rust with eg
 |---|---|---|
 | Notes | the notes folder you pick in Settings (default `~/Notes`), one `.md` file per note, one subfolder per folder | yes, that's the point |
 | Deleted notes | `.trash` inside the notes folder | yes |
-| Open tabs, theme, chosen folder, update setting | `~/.config/inkpad` on Linux, `~/Library/Application Support/inkpad` on macOS | no, each computer keeps its own |
+| Open tabs, theme, chosen folder, update setting, AI server settings | `~/.config/inkpad` on Linux, `~/Library/Application Support/inkpad` on macOS | no, each computer keeps its own |
 
 ## The cloud plan
 
@@ -73,6 +81,8 @@ Alternatives kept in mind:
 | `src/diagram/mod.rs` | glue between a note's text block and an editor |
 | `src/config.rs` | per-computer settings and session |
 | `src/update.rs` | GitHub release check |
+| `src/ai.rs` | OpenAI style chat client for local servers, streaming on a thread |
+| `src/chat.rs` | AI panel, system prompt, note context, parsing and applying the model's changes |
 | `src/theme.rs` | colours, fonts, drawn icons, custom widgets |
 
 ## Ideas for later

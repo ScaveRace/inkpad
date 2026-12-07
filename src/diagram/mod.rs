@@ -94,6 +94,14 @@ impl Diagram {
         Some(body)
     }
 
+    /// What is selected in this diagram's editor, in words, if anything.
+    pub fn selection(&self) -> Option<String> {
+        match &self.model {
+            Model::Net(n, e) => e.selection(n),
+            Model::Db(s, e) => e.selection(s),
+        }
+    }
+
     pub fn animating(&self) -> bool {
         match &self.model {
             Model::Net(_, e) => e.animating(),

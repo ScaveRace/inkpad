@@ -546,6 +546,11 @@ fn alpha(c: Color32, a: f32) -> Color32 {
 }
 
 impl DbEditor {
+    /// What is selected, in words, for the AI assistant.
+    pub fn selection(&self, schema: &Schema) -> Option<String> {
+        self.selected.and_then(|i| schema.tables.get(i)).map(|t| format!("table {}", t.name))
+    }
+
     /// Draw the full editor inside ui's available rect. Returns true when the schema changed.
     pub fn ui(&mut self, ui: &mut Ui, schema: &mut Schema, dark: bool, embedded: bool) -> bool {
         let c = Colors::get(dark);

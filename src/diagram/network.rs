@@ -81,6 +81,18 @@ impl DevKind {
     }
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.to_ascii_lowercase();
+        // common names people (and AI models) use for the same devices
+        let s = match s.as_str() {
+            "modem" | "gateway" | "ont" => "router",
+            "nas" | "storage" | "host" => "server",
+            "desktop" | "computer" | "workstation" | "pi" => "pc",
+            "notebook" | "macbook" => "laptop",
+            "smartphone" | "mobile" | "tablet" => "phone",
+            "wifi" | "wap" | "accesspoint" | "access_point" | "wireless" => "ap",
+            "internet" | "wan" | "isp" => "cloud",
+            "hub" => "switch",
+            other => other,
+        };
         ALL_KINDS.iter().copied().find(|k| k.name() == s)
     }
     /// Can traffic pass through this device?
@@ -284,6 +296,27 @@ pub fn fmt_addr(a: u32) -> String {
 
 pub fn same_subnet(a: Ip, b: Ip) -> bool {
     (a.addr & a.mask()) == (b.addr & a.mask()) && (a.addr & b.mask()) == (b.addr & b.mask())
+}
+
+/// Moves devices whose cards overlap apart, row by row, keeping their order.
+/// Used on diagrams written by the AI assistant. Returns true when anything moved.
+pub fn spread_overlaps(n: &mut Network) -> bool {
+    let (w, h) = (CARD_W as i32 + 36, CARD_H as i32 + 30);
+    let mut order: Vec<usize> = (0..n.devices.len()).collect();
+    order.sort_by_key(|&i| (n.devices[i].y, n.devices[i].x));
+    let mut moved = false;
+    for (k, &i) in order.iter().enumerate() {
+        loop {
+            let (x, y) = (n.devices[i].x, n.devices[i].y);
+            let hit = order[..k].iter().any(|&j| (n.devices[j].x - x).abs() < w && (n.devices[j].y - y).abs() < h);
+            if !hit {
+                break;
+            }
+            n.devices[i].x += w;
+            moved = true;
+        }
+    }
+    moved
 }
 
 // ---------------------------------------------------------------------------
@@ -874,6 +907,24 @@ fn tool_glyph(p: &Painter, tool: Tool, ctr: Pos2, col: Color32) {
 // ---------------------------------------------------------------------------
 
 impl NetEditor {
+    /// What is selected, in words, for the AI assistant.
+    pub fn selection(&self, net: &Network) -> Option<String> {
+        match &self.sel {
+            Sel::None => None,
+            Sel::Device(id) => net.devices.iter().find(|d| &d.id == id).map(|d| {
+                let mut s = format!("device {} ({})", d.id, d.kind.name());
+                if let Some(ip) = &d.ip {
+                    s.push_str(&format!(" ip={ip}"));
+                }
+                if let Some(l) = &d.label {
+                    s.push_str(&format!(" label=\"{l}\""));
+                }
+                s
+            }),
+            Sel::Link(i) => net.links.get(*i).map(|l| format!("link {} {}", l.a, l.b)),
+        }
+    }
+
     pub fn animating(&self) -> bool {
         !self.packets.is_empty() || !self.flashes.is_empty()
     }

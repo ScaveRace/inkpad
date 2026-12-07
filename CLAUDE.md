@@ -5,7 +5,9 @@ Read `docs/PROJECT.md` first: it explains what the app does, where data lives, t
 ## Stack
 - Rust 2024 edition, eframe/egui **0.37** (newer than most training data). When unsure about an API, grep the real source in `~/.cargo/registry/src/*/egui-0.37*/src`. Known differences: `eframe::App::ui(&mut self, ui, frame)` instead of `update`, panels are `egui::Panel::left/top/bottom(id).show(ui, ..)`, `egui::Frame::NONE`, `CornerRadius::same(u8)`, `rect_stroke(.., StrokeKind::Inside)`, `ui.close()` for menus, `LayoutSection.byte_range` uses `ByteIndex`, text cursor indices are wrappers (`.0`), `Id::new` is deprecated.
 - No async runtime. Background work (code runner, update check) uses threads and `Arc<Mutex<..>>`.
-- `ureq` + `serde_json` only for the update check.
+- `ureq` + `serde_json` for the update check and the AI chat (`src/ai.rs`, OpenAI chat API with streaming).
+- egui ignores Shift when a shortcut pattern lacks it, so check every Ctrl+Shift+X before its Ctrl+X (see `App::shortcuts`).
+- New actions go into `Cmd` and `commands()` in `main.rs` so they show up in the command palette and the F1 list.
 
 ## Rules
 - Notes are plain Markdown. Never store app state inside the notes folder (it gets synced). Per-computer state goes through `src/config.rs`.

@@ -160,6 +160,24 @@ Editor controls:
 - Source shows the block's text, Diagram switches back
 - Pop out opens the same diagram in its own window, close it to bring the diagram back inline
 
+## AI assistant
+
+Press **Ctrl+L** (or the AI button in the toolbar) to open a chat on the right. The assistant sees the open note, what you selected and what is selected in a diagram. Ask it things like "build a network diagram of my home", "add a users table to the database diagram", "make the selection shorter" or "turn this into a checklist". It writes the changes straight into the note, and Undo under its answer puts the note back.
+
+It runs on your own computer through any server with the OpenAI chat API. Nothing is sent anywhere else.
+
+**LM Studio:** load a model, then start the server (Developer tab, or `lms server start`). In Inkpad open Settings (Ctrl+,), click **LM Studio** and **Load models**, and pick one.
+
+**llama.cpp:** start `llama-server -m your-model.gguf --port 8080`, then click **llama.cpp** in Settings.
+
+Ollama works the same way on port 11434. Bigger models follow the instructions better, but even small ones (Gemma 4 E4B, Qwen 3) build working diagrams. Thinking models show "Thinking…" until they start answering.
+
+To check a model from the command line:
+
+```bash
+INKPAD_AI_URL=http://127.0.0.1:1234/v1 INKPAD_AI_MODEL=<model id> cargo test live_model -- --ignored --nocapture
+```
+
 ## Updates
 
 Inkpad checks GitHub for a newer release when it starts, at most twice a day. If there is one, a card in the sidebar links to the release page. Nothing is downloaded or installed automatically. Turn it off or check by hand under the gear icon.
@@ -173,20 +191,31 @@ The script bumps the version in `Cargo.toml`, runs the tests, commits, tags `vX.
 
 ## Shortcuts
 
-Ctrl on Linux, ⌘ on macOS.
+Ctrl on Linux, ⌘ on macOS. **Ctrl+P** opens the command palette: type a few letters of any action or note title, pick it with the arrow keys and press Enter. Everything in the app can be reached from there. F1 lists all shortcuts.
 
 | Keys | Action |
 |---|---|
+| Ctrl+P | Command palette (actions and notes) |
+| Ctrl+L | Open or focus the AI assistant, again to close it |
+| Ctrl+Shift+L | New AI chat |
 | Ctrl+S | Save |
-| Ctrl+N | New note |
+| Ctrl+N / Ctrl+Shift+N | New note / new folder |
 | Ctrl+W | Close tab |
-| Ctrl+Tab | Next tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Alt+1 … 9 | Go to tab 1 to 9 |
+| F2 | Rename the note |
+| Ctrl+Shift+F | Search notes (Enter opens the first result) |
+| Ctrl+\\ | Show or hide the sidebar |
+| Ctrl+, | Settings |
+| Ctrl+Shift+D | Light or dark |
 | Ctrl+B / I / E | Bold / italic / inline code |
 | Ctrl+K | Link |
 | Ctrl+Shift+C | Code block (language picked next to the button) |
 | Ctrl+Enter | Toggle checkbox on the current line |
 | Ctrl+R | Run the code block the cursor is in |
+| Ctrl+Shift+O | Show or hide the output panel |
 | Ctrl+1 / 2 / 3 / 0 | Heading 1 / 2 / 3 / normal text |
+| Esc | Back to the note from search or chat |
 | F1 | Show shortcuts |
 
 ## Code layout
@@ -198,6 +227,8 @@ Ctrl on Linux, ⌘ on macOS.
 | `src/runner.rs` | Compiles and runs code blocks in the background, with time limits |
 | `src/config.rs` | Per-computer settings: notes folder, open tabs, update switch |
 | `src/update.rs` | Checks GitHub for a newer release |
+| `src/ai.rs` | Talks to the local AI server, streams answers |
+| `src/chat.rs` | The AI panel, what the model sees and how its changes are applied |
 | `src/theme.rs` | Colours, fonts and the custom widgets (rows, tabs, icons) |
 | `src/diagram/network.rs` | Network editor, text format, routing and packet animation |
 | `src/diagram/db.rs` | Database editor, text format, SQL export |
